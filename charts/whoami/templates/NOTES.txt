@@ -1,0 +1,8 @@
+Чарт {{ .Chart.Name }} {{ .Chart.Version }} установлен как release {{ .Release.Name }}.
+
+Проверка:
+  kubectl get pods,svc,ingress -l app.kubernetes.io/instance={{ .Release.Name }}
+  curl -H 'Host: {{ .Values.ingress.host }}' http://127.0.0.1:8088/
+
+Откат: helm rollback {{ .Release.Name }} <ревизия>
+История: helm history {{ .Release.Name }}

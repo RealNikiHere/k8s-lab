@@ -1,0 +1,106 @@
+# k8s-lab: Kubernetes с нуля на домашнем сервере
+
+Лаборатория для закрытия самой частой дыры в вакансиях DevOps: Kubernetes
+есть в 19 из 38 вакансий по СПб (`../other/job-market/spb-2026-12/report.md`),
+у нас до этого - ноль.
+
+Сервер: Debian 13, 4 ядра, 15.7 ГБ RAM, Docker 29.9.3. Кластер - **k3d**
+(k3s в Docker): не трогает хостовые сервисы, не требует root, сносится одной
+командой. Для интервью разница с k3s на «голом» хосте невелика, а риск для
+рабочих сервисов нулевой.
+
+## Что сделано (проверено 2026-12-08)
+
+- Инструменты в `~/.local/bin` на сервере: `k3d v5.9.0` (k3s v1.35.5),
+  `kubectl v1.37.3`, `helm v3.22.2`. Ставились без sudo.
+- Кластер `lab`: 1 сервер + 2 агента, все `Ready`.
+  Порты опубликованы только на loopback: `127.0.0.1:8088` (HTTP) и
+  `127.0.0.1:8448` (HTTPS) через loadbalancer k3d.
+- Приложение `whoami` в неймспейсе `app`: Deployment на 2 реплики,
+  `RollingUpdate` с `maxUnavailable: 0`, readiness/liveness-пробы,
+  requests/limits, Service и Ingress на хост `lab.local`.
+- Проверка: `curl -H 'Host: lab.local' http://127.0.0.1:8088/` отдаёт
+  страницу с именем пода, то есть Ingress и Service работают.
+
+## Грабли, на которых учились
+
+1. `kubectl apply` пачкой файлов через `-f -` не создал неймспейс до
+   Deployment: применяй `namespace.yaml` отдельно (или `kubectl create ns`).
+2. Пробы на `/health` у `traefik/whoami` давали `connection refused`: у образа
+   нет такого эндпоинта. Смотри `kubectl logs` - там сразу видно
+   `Starting up on port 8080`.
+3. `containerPort: 80` был неверен: `traefik/whoami:v1.10.0` слушает **8080**.
+   Симптом - `readiness probe failed: dial tcp 10.42.x.x:80: connect:
+   connection refused` и `CrashLoopBackOff` из-за liveness.
+4. Проверять надо `kubectl describe pod` (события) и `kubectl logs`, а не
+   перезапускать деплой на удачу.
+
+## Как поднять заново
+
+```bash
+# на сервере
+export PATH=$HOME/.local/bin:$PATH
+k3d cluster create lab --servers 1 --agents 2 \
+  -p "127.0.0.1:8088:80@loadbalancer" -p "127.0.0.1:8448:443@loadbalancer" --wait
+kubectl apply -f manifests/app/namespace.yaml
+kubectl apply -f manifests/app/whoami.yaml
+curl -H 'Host: lab.local' http://127.0.0.1:8088/
+```
+
+Снести: `k3d cluster delete lab`.
+
+## Смотреть из браузера с ноутбука
+
+Порты торчат только в loopback сервера, поэтому нужен проброс:
+
+```bash
+ssh -L 8088:127.0.0.1:8088 niki-server
+```
+
+и строка `127.0.0.1 lab.local` в `/etc/hosts` ноутбука, дальше
+`http://lab.local:8088/`.
+
+## Дальше (по плану `plan-uchyoby.md`)
+
+1. Helm-чарт для whoami (или для файлового менеджера) с values dev/prod.
+2. `kube-state-metrics` → Prometheus → алерт «под в CrashLoopBackOff»,
+   проверить, что срабатывает при поломке образа.
+3. RBAC: ServiceAccount + Role на чтение только своего неймспейса,
+   проверить `kubectl auth can-i`.
+4. Loki + Promtail: логи подов в Grafana.
+5. Секреты из Vault вместо `Secret` в base64.
+
+## Helm (2026-12-08)
+
+Чарт `charts/whoami` - первый пункт чек-листа «Kubernetes для middle»
+(`../../other/job-market/spb-2026-12/k8s-middle.md`).
+
+Что умеет: `_helpers.tpl` с общими лейблами, values под окружения, пробы и
+resources из values, conditional ingress, HPA по CPU (включается флагом),
+NOTES с командами проверки.
+
+Проверено на кластере `lab`, неймспейс `demo`, релиз `demo`:
+
+```bash
+helm lint charts/whoami
+helm upgrade --install demo charts/whoami -n demo --set ingress.host=demo.local --wait
+curl -H 'Host: demo.local' http://127.0.0.1:8088/
+helm history demo -n demo
+```
+
+- Установка: 2 пода, Ingress `demo.local`, `helm history` = revision 1.
+- Апгрейд `--set replicaCount=3`: revision 2, 3 пода.
+- Откат `helm rollback demo 1`: revision 3, снова 2 пода, `spec.replicas=2`.
+- **Неудачный апгрейд** `--set resources.limits.memory=1Mi` при
+  `requests.memory=32Mi`: Kubernetes отвергает манифест
+  (`must be less than or equal to memory limit`), релиз остаётся в статусе
+  `failed` (revision 4), рабочие поды не трогаются - это и есть защита Helm.
+- **OOM на старте:** `requests.memory=1Mi`, `limits.memory=2Mi` - под падает
+  с `StartError`, в событиях `container init was OOM-killed (memory limit too
+  low?)`, `restartCount=1`. Важно: это `StartError`, а не `OOMKilled` -
+  контейнер умер на инициализации, поэтому `lastState.reason` другой.
+  Правильный вывод для интервью: смотреть `kubectl describe` и события, а не
+  только статус пода.
+
+Состояние сейчас: релиз `demo` в ревизии 7, 2 пода `Running`, лимиты
+`32Mi/64Mi`, приложение отвечает через Ingress.
