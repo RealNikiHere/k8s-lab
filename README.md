@@ -104,3 +104,54 @@ helm history demo -n demo
 
 Состояние сейчас: релиз `demo` в ревизии 7, 2 пода `Running`, лимиты
 `32Mi/64Mi`, приложение отвечает через Ingress.
+
+## Argo CD и GitOps (2026-12-08)
+
+Кластер тянет состояние из репозитория `https://github.com/RealNikiHere/k8s-lab`.
+
+Установка Argo CD:
+
+```bash
+helm repo add argo https://argoproj.github.io/argo-helm
+helm upgrade --install argocd argo/argo-cd -n argocd --create-namespace --wait
+```
+
+Грабли этой установки: под `argocd-redis` висел в `ContainerCreating`, потому
+что образ тянется с `ecr-public.aws.com` и на домашнем канале не доезжает.
+Лечится сменой образа на docker hub:
+
+```bash
+helm upgrade argocd argo/argo-cd -n argocd --reuse-values \
+  --set redis.image.registry=docker.io \
+  --set redis.image.repository=library/redis \
+  --set redis.image.tag=7-alpine
+```
+
+Если до этого `helm install --wait` упал по таймауту, релиз останется в статусе
+`failed`, и следующий `helm upgrade` скажет `another operation in progress` -
+повторный `helm upgrade --reuse-values` это разблокирует.
+
+Приложение (`manifests/argocd/application.yaml`):
+
+```bash
+kubectl apply -f manifests/argocd/application.yaml
+kubectl -n argocd get application demo-gitops
+```
+
+Что проверено:
+
+- **Автосинк:** `git push` с `replicaCount: 3` → Argo применил, реплик стало 3,
+  ревизия в статусе = коммит `89b88e6`.
+- **Self-heal:** `kubectl scale deploy ... --replicas=4` → Argo вернул 2
+  (значение из git) в течение минуты, `sync=Synced health=Healthy`.
+- **Prune:** включён, удалённое из git удаляется из кластера.
+
+Веб-интерфейс (локально, без публикации наружу):
+
+```bash
+kubectl -n argocd port-forward svc/argocd-server 8080:443
+# логин admin, пароль:
+kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d
+```
+
+Пароль после первого входа стоит сменить, а секрет - удалить.
