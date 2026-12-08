@@ -146,12 +146,32 @@ kubectl -n argocd get application demo-gitops
   (значение из git) в течение минуты, `sync=Synced health=Healthy`.
 - **Prune:** включён, удалённое из git удаляется из кластера.
 
-Веб-интерфейс (локально, без публикации наружу):
+### Вход в UI через Ingress
+
+`port-forward` неудобен: слушает только loopback сервера, и его надо держать
+открытым. Поэтому Argo CD отдаётся тем же Traefik, что и приложение:
 
 ```bash
-kubectl -n argocd port-forward svc/argocd-server 8080:443
-# логин admin, пароль:
-kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d
+# Argo CD слушает HTTP, а не TLS: server.insecure=true
+helm upgrade argocd argo/argo-cd -n argocd --reuse-values \
+  --set "configs.params.server\.insecure=true"
+kubectl apply -f manifests/argocd/ingress.yaml
 ```
+
+Дальше с ноутбука:
+
+```bash
+ssh -L 8088:127.0.0.1:8088 niki-server      # держать открытым
+echo "127.0.0.1 argocd.local" | sudo tee -a /etc/hosts
+```
+
+В браузере: `http://argocd.local:8088`. Логин `admin`, пароль:
+
+```bash
+ssh niki-server '~/.local/bin/kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath="{.data.password}" | base64 -d; echo'
+```
+
+Проверено: `curl -H "Host: argocd.local" http://127.0.0.1:8088/` → `200`,
+`/api/version` → `{"Version":"v3.6.4"}`.
 
 Пароль после первого входа стоит сменить, а секрет - удалить.

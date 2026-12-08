@@ -1,0 +1,20 @@
+# Вход в Argo CD через тот же Traefik, что и остальное приложение:
+# http://argocd.local:8088 (k3d отдаёт Ingress на 127.0.0.1:8088).
+# Argo CD поднят с server.insecure=true, поэтому бэкенд - обычный HTTP:80.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: argocd-server
+  namespace: argocd
+spec:
+  rules:
+    - host: argocd.local
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: argocd-server
+                port:
+                  number: 80
