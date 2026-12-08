@@ -175,3 +175,38 @@ ssh niki-server '~/.local/bin/kubectl -n argocd get secret argocd-initial-admin-
 `/api/version` → `{"Version":"v3.6.4"}`.
 
 Пароль после первого входа стоит сменить, а секрет - удалить.
+
+## Алерты по кластеру (2026-12-08)
+
+Мониторинг кластера - отдельно от домашнего Prometheus: в кластере свои
+`kube-state-metrics` и Prometheus, чтобы правила можно было ломать без риска
+для рабочего контура.
+
+```bash
+helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
+helm upgrade --install ksm prometheus-community/kube-state-metrics -n monitoring --create-namespace
+helm upgrade --install prometheus prometheus-community/prometheus -n monitoring \
+  -f manifests/monitoring/values-alerts.yaml --wait
+```
+
+Правило `KubePodCrashLooping` в `manifests/monitoring/values-alerts.yaml`:
+`rate(kube_pod_container_status_restarts_total[5m]) > 0` с `for: 1m`.
+
+Проверка (специально сломанный под):
+
+```bash
+kubectl create ns alert-demo
+# Deployment с busybox, который сразу падает: command: ["sh","-c","exit 1"]
+curl -s localhost:9091/api/v1/rules   | grep KubePodCrashLooping   # правило загружено
+curl -s localhost:9091/api/v1/alerts  | grep crasher               # состояние
+```
+
+Что получилось по времени:
+
+- под ушёл в `CrashLoopBackOff` через **45 секунд** после `apply`;
+- правило появилось в `/api/v1/rules` сразу после старта Prometheus;
+- алерт: `pending` через ~40 с, `firing` через **~90 с** (из них 60 с - `for`).
+
+Дальше логично добавить Loki + Promtail и доставку в Telegram: в кластере
+SOCKS-прокси хоста недоступен напрямую, нужен либо `telegram-proxy` как сервис
+в кластере, либо Alertmanager через `host.k3d.internal:1081`.

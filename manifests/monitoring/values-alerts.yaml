@@ -1,0 +1,16 @@
+# values для helm install prometheus prometheus-community/prometheus -n monitoring
+# Правило ловит поды, которые перезапускаются: rate(restarts[5m]) > 0 держится
+# 1 минуту, потом алерт переходит в firing.
+serverFiles:
+  alerting_rules.yml:
+    groups:
+      - name: kubernetes-pods
+        rules:
+          - alert: KubePodCrashLooping
+            expr: rate(kube_pod_container_status_restarts_total[5m]) * 60 * 5 > 0
+            for: 1m
+            labels:
+              severity: warning
+            annotations:
+              summary: "Под {{ $labels.namespace }}/{{ $labels.pod }} перезапускается"
+              description: "Рестартов за 5 минут: {{ $value | printf \"%.0f\" }}"
