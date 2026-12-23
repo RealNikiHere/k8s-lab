@@ -1,4 +1,4 @@
-# Kubernetes: 10 вопросов с ответами
+# Kubernetes: 16 вопросов с ответами
 
 Шпаргалка к лаборатории `k8s-lab`. Ответы короткие - как отвечать вслух, а не
 как в учебнике.
@@ -92,3 +92,51 @@ IP пода меняется при перезапуске, поэтому хо�
 как разобрал (OOM на старте, `StartError`, `describe` и события), как
 обновлял и откатывал (`helm history`, `rollback`). Одна такая история весит
 больше списка из двадцати технологий.
+
+## 11. ConfigMap и Secret
+
+`ConfigMap` - обычные настройки, `Secret` - то же самое, но с base64 в
+`data` и отдельными правами. Base64 - **не шифрование**: любой с доступом на
+`get secret` видит значение. Секреты в git не кладут, в кластере - Vault или
+External Secrets; в под ставят через `envFrom`/`volumeMounts`, после правки
+конфига - `kubectl rollout restart`.
+
+## 12. StatefulSet и Deployment
+
+Deployment - взаимозаменяемые поды со случайными именами, общее хранилище не
+нужно. StatefulSet - стабильные имена (`postgres-0`, `postgres-1`),
+headless Service и свой PVC на под (`volumeClaimTemplates`). Базу запускают
+StatefulSet'ом, потому что ей нужны постоянные имя и диск. Проверено: удалил
+`postgres-0` - новый под с тем же PVC, данные на месте.
+
+## 13. RBAC
+
+`ServiceAccount` - учётка пода/автоматики, `Role` - права внутри одного
+неймспейса, `RoleBinding` - кто этими правами пользуется. `ClusterRole` нужен
+для всего кластера/нод. Приложению не дают `cluster-admin`: минимум прав,
+только свой неймспейс. Проверка:
+`kubectl auth can-i list pods --as=system:serviceaccount:app:reader -n app`.
+
+## 14. NetworkPolicy
+
+По умолчанию в Kubernetes все поды видят друг друга. `NetworkPolicy` - правила
+по labels и портам: `default-deny` запрещает весь входящий трафик в неймспейс,
+отдельное правило разрешает то, что нужно (например, только Traefik из
+`kube-system` на 8080). Требует поддержки CNI (в k3s/k3d работает).
+
+## 15. PDB и drain
+
+`PodDisruptionBudget` ограничивает **добровольные** вытеснения: например
+`minAvailable: 1` не даст `drain` убрать все реплики разом. `kubectl drain`
+выводит ноду из обслуживания (вытесняет поды, кроме DaemonSet), `kubectl
+uncordon` возвращает её назад. После drain поды должны уехать на другие ноды,
+а не остаться Pending.
+
+## 16. GitOps и автодеплой
+
+Argo CD хранит состояние в git: Application указывает репозиторий и путь,
+`automated: prune + selfHeal` применяет изменения при каждом push и возвращает
+то, что руками поправили в кластере. App-of-apps (`lab-root` → Applications в
+`manifests/gitops/`) позволяет одной точкой управлять всем: манифестами и
+helm-чартами. Отличие от `kubectl apply`/`helm upgrade` руками - нет дрейфа и
+не нужно доступа к серверу с ноутбука, достаточно push.

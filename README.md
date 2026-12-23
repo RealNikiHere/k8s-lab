@@ -210,3 +210,107 @@ curl -s localhost:9091/api/v1/alerts  | grep crasher               # состо�
 Дальше логично добавить Loki + Promtail и доставку в Telegram: в кластере
 SOCKS-прокси хоста недоступен напрямую, нужен либо `telegram-proxy` как сервис
 в кластере, либо Alertmanager через `host.k3d.internal:1081`.
+
+## Эксплуатация: сеть, права, хранилище, логи (2026-12-23)
+
+Каждый пункт закрыт манифестом в `manifests/` и проверен в CI на одноразовом
+k3d (`scripts/ci-smoke.sh`, GitHub Actions run `51341455106`): от `k3d cluster
+create` до запроса логов из Loki - зелёный.
+
+### RBAC: ServiceAccount, Role, RoleBinding
+
+`manifests/rbac/reader.yaml`: ServiceAccount `reader` в `app`, Role только на
+чтение (`pods`, `services`, `endpoints`, `configmaps`, плюс `pods/log`) и
+RoleBinding. Без ClusterRole и без `cluster-admin`.
+
+```bash
+kubectl auth can-i list pods --as=system:serviceaccount:app:reader -n app       # yes
+kubectl auth can-i delete pods --as=system:serviceaccount:app:reader -n app     # no
+kubectl auth can-i list pods --as=system:serviceaccount:app:reader -n default   # no
+kubectl auth can-i list pods --as=system:serviceaccount:app:reader --all-namespaces
+```
+
+### Сеть: NetworkPolicy
+
+`manifests/network/networkpolicy.yaml`: default-deny на весь входящий трафик в
+`app` и отдельное разрешение на порт 8080 только из `kube-system` (там живёт
+Traefik). Проверено: Ingress через Traefik по-прежнему отдаёт 200, а прямой
+запрос из пода в другую реплику `whoami` блокируется.
+
+### ConfigMap и Secret
+
+`manifests/config/config.yaml`: ConfigMap `app-config`, Secret `app-secret`
+(`stringData`), оба в `envFrom` пода `busybox`. Проверено: секрет читается из
+кластера base64 (`lab-only-secret` в открытом виде), после `patch` ConfigMap и
+`rollout restart` новые поды видят новое значение. Вывод для интервью: Secret
+- это base64, а не шифрование, поэтому секреты - в Vault/External Secrets.
+
+### StatefulSet и PVC
+
+`manifests/storage/postgres.yaml`: StatefulSet `postgres` (1 реплика), headless
+Service, `volumeClaimTemplates` 512Mi на storageClass `local-path`, пароль из
+Secret. Проверено: таблица создана, `kubectl delete pod postgres-0`, новый
+`postgres-0` поднялся с тем же PVC и данные на месте (`select count(*)` = 1).
+Отличие от Deployment: стабильное имя пода и своё хранилище на под; базу в
+кластере запускают StatefulSet'ом.
+
+### PDB и drain
+
+`manifests/app/pdb.yaml`: `minAvailable: 1` для `whoami`. Проверено:
+`kubectl drain <нода> --ignore-daemonsets --delete-emptydir-data` вытесняет
+поды с ноды (PDB не даёт убрать все реплики разом), затем `uncordon` возвращает
+ноду; `whoami` остаётся Running в 2 экземплярах.
+
+### HPA
+
+В чарте `charts/whoami` флаг `hpa.enabled=true` создаёт `HorizontalPodAutoscaler`
+(autoscaling/v2, CPU 50%, 2-5 реплик). Проверено: HPA создаётся рядом с
+Deployment, приложение доступно через Ingress; без `metrics-server` в колонке
+TARGETS будет `<unknown>`.
+
+### Логи: Loki + Promtail + Grafana
+
+`manifests/logging/values-{loki,promtail,grafana}.yaml`, версии чартов
+зафиксированы (loki 7.7.0, promtail 6.17.1, grafana 10.5.15). Loki -
+`SingleBinary` на файловом хранилище с PVC 1 GiB; без PVC под падает
+`mkdir /var/loki: read-only file system` - грабли записаны. Promtail -
+DaemonSet, читает `/var/log/pods` и отправляет в
+`loki.monitoring.svc.cluster.local:3100`. Grafana смотрит в Prometheus и Loki
+и открыта на `http://grafana.local:8088`. Проверено: `/api/health` = 200,
+запрос `{namespace="app"}` в Loki возвращает строки `whoami` (`Starting up on
+port 8080`).
+
+```bash
+helm repo add grafana https://grafana.github.io/helm-charts
+helm upgrade --install loki grafana/loki -n monitoring -f manifests/logging/values-loki.yaml --wait
+helm upgrade --install promtail grafana/promtail -n monitoring -f manifests/logging/values-promtail.yaml --wait
+helm upgrade --install grafana grafana/grafana -n monitoring -f manifests/logging/values-grafana.yaml --wait
+curl -H 'Host: grafana.local' http://127.0.0.1:8088/api/health
+```
+
+### Автодеплой: Argo CD app-of-apps
+
+`manifests/argocd/lab-root.yaml` - корневое Application, которое смотрит в
+`manifests/gitops/`; внутри Applications на `manifests/{app,rbac,network,config,storage}`
+и helm-чарты логирования (multi-source, values берутся из этого же репозитория).
+Применяется один раз:
+
+```bash
+kubectl apply -f manifests/argocd/lab-root.yaml
+```
+
+Дальше любой `git push` в `master` Argo сам доводит до кластера (`automated:
+prune + selfHeal`), руками `kubectl apply` для этих манифестов не нужен.
+
+### CI вместо ручного прогона
+
+`.github/workflows/validate.yml`:
+
+- `validate`: `helm lint`, `helm template`, `kubeconform -strict
+  -ignore-missing-schemas` по всем манифестам и отрендеренному чарту;
+- `smoke`: поднимает k3d (1 сервер + 2 агента), применяет манифесты, гоняет
+  RBAC, NetworkPolicy, ConfigMap/Secret, StatefulSet с пересозданием пода,
+  PDB+drain, Helm-чарт с HPA, Loki/Promtail/Grafana и запрос логов.
+
+Скрипты: `scripts/ci-smoke.sh` (CI, без сервера) и `scripts/verify-lab.sh`
+(то же на домашнем сервере, включая `kubectl top`).
