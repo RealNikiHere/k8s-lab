@@ -32,4 +32,38 @@ jobs:
             manifests/rbac \
             manifests/storage \
             manifests/config \
+            manifests/gitops \
+            manifests/argocd \
             rendered.yaml
+
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.18.4
+
+      - uses: azure/setup-kubectl@v4
+
+      - name: install k3d
+        run: curl -fsSL https://raw.githubusercontent.com/k3d-io/k3d/main/install.sh | bash
+
+      - name: create cluster
+        run: |
+          k3d cluster create lab --servers 1 --agents 2 \
+            -p "127.0.0.1:8088:80@loadbalancer" \
+            -p "127.0.0.1:8448:443@loadbalancer" --wait
+          kubectl get nodes
+
+      - name: smoke
+        run: bash scripts/ci-smoke.sh
+
+      - name: logs on failure
+        if: failure()
+        run: |
+          kubectl get pods -A -o wide || true
+          kubectl get events -A --sort-by=.lastTimestamp | tail -40 || true
+          kubectl -n monitoring logs -l app.kubernetes.io/name=loki --tail=50 || true
