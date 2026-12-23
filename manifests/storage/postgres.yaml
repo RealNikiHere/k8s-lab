@@ -1,0 +1,90 @@
+# StatefulSet + PVC: у пода стабильное имя и своё хранилище.
+# Проверка:
+#   kubectl apply -f manifests/storage/namespace.yaml
+#   kubectl apply -f manifests/storage/postgres.yaml
+#   kubectl -n storage get pods,pvc
+#   kubectl -n storage exec postgres-0 -- psql -U postgres -c \
+#     "create table t(x int); insert into t values (1);"
+#   kubectl -n storage delete pod postgres-0
+#   kubectl -n storage wait --for=condition=Ready pod/postgres-0 --timeout=120s
+#   kubectl -n storage exec postgres-0 -- psql -U postgres -c "select * from t;"
+#   kubectl -n storage get secret postgres-secret -o jsonpath='{.data.POSTGRES_PASSWORD}' | base64 -d
+# Пароль здесь только для лаборатории: Secret - это base64, а не шифрование.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: postgres-secret
+  namespace: storage
+type: Opaque
+stringData:
+  POSTGRES_PASSWORD: lab-only-password
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+  namespace: storage
+spec:
+  clusterIP: None
+  selector:
+    app: postgres
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: postgres
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postgres
+  namespace: storage
+spec:
+  serviceName: postgres
+  replicas: 1
+  selector:
+    matchLabels:
+      app: postgres
+  template:
+    metadata:
+      labels:
+        app: postgres
+    spec:
+      securityContext:
+        fsGroup: 70
+      containers:
+        - name: postgres
+          image: postgres:16-alpine
+          ports:
+            - name: postgres
+              containerPort: 5432
+          env:
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: postgres-secret
+                  key: POSTGRES_PASSWORD
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-U", "postgres"]
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 512Mi

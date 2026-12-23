@@ -1,0 +1,38 @@
+# Минимальные права для чтения объектов своего неймспейса.
+# Проверка:
+#   kubectl apply -f manifests/rbac/reader.yaml
+#   kubectl auth can-i list pods --as=system:serviceaccount:app:reader -n app
+#   kubectl auth can-i delete pods --as=system:serviceaccount:app:reader -n app
+#   kubectl auth can-i list pods --as=system:serviceaccount:app:reader -n default
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: reader
+  namespace: app
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: reader
+  namespace: app
+rules:
+  - apiGroups: [""]
+    resources: ["pods", "services", "endpoints", "configmaps"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: reader
+  namespace: app
+subjects:
+  - kind: ServiceAccount
+    name: reader
+    namespace: app
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: reader

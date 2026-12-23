@@ -1,0 +1,36 @@
+# Сеть в неймспейсе app: по умолчанию входящий трафик запрещён,
+# разрешён только от Traefik (он живёт в kube-system) на порт 8080.
+# Проверка:
+#   curl -s -o /dev/null -w '%{http_code}\n' -H 'Host: lab.local' http://127.0.0.1:8088/   # 200
+#   kubectl apply -f manifests/network/networkpolicy.yaml
+#   curl -s -o /dev/null -w '%{http_code}\n' -H 'Host: lab.local' http://127.0.0.1:8088/   # 502/504
+#   kubectl delete -f manifests/network/networkpolicy.yaml                                   # снова 200
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+  namespace: app
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-ingress-from-traefik
+  namespace: app
+spec:
+  podSelector:
+    matchLabels:
+      app: whoami
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: TCP
+          port: 8080

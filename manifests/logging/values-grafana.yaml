@@ -1,0 +1,35 @@
+# Grafana с двумя источниками данных: Prometheus и Loki.
+# Установка:
+#   helm upgrade --install grafana grafana/grafana -n monitoring -f manifests/logging/values-grafana.yaml --wait
+# Пароль admin - в секрете grafana:
+#   kubectl -n monitoring get secret grafana -o jsonpath='{.data.admin-password}' | base64 -d; echo
+adminUser: admin
+datasources:
+  datasources.yaml:
+    apiVersion: 1
+    datasources:
+      - name: Prometheus
+        type: prometheus
+        uid: prometheus
+        url: http://prometheus-server.monitoring.svc.cluster.local
+        access: proxy
+        isDefault: true
+      - name: Loki
+        type: loki
+        uid: loki
+        url: http://loki.monitoring.svc.cluster.local:3100
+        access: proxy
+env:
+  GF_SERVER_ROOT_URL: http://grafana.local:8088
+ingress:
+  enabled: true
+  hosts:
+    - grafana.local
+  path: /
+resources:
+  requests:
+    cpu: 50m
+    memory: 128Mi
+  limits:
+    cpu: 300m
+    memory: 256Mi

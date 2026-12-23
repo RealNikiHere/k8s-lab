@@ -1,0 +1,12 @@
+# При обслуживании ноды (drain) добровольно вытеснять под допустимо,
+# если остаётся хотя бы одна реплика whoami.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: whoami
+  namespace: app
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: whoami

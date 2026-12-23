@@ -1,0 +1,63 @@
+# ConfigMap (обычные настройки) и Secret (секрет) в env пода.
+# Проверка:
+#   kubectl apply -f manifests/config/namespace.yaml
+#   kubectl apply -f manifests/config/config.yaml
+#   kubectl -n config logs deploy/config-demo
+#   kubectl -n config get secret app-secret -o jsonpath='{.data.API_KEY}' | base64 -d
+#   kubectl -n config patch configmap app-config -p '{"data":{"APP_GREETING":"bye"}}'
+#   kubectl -n config rollout restart deploy/config-demo
+#   kubectl -n config logs deploy/config-demo
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: app-config
+  namespace: config
+data:
+  APP_GREETING: hello
+  LOG_LEVEL: info
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: app-secret
+  namespace: config
+type: Opaque
+stringData:
+  API_KEY: lab-only-secret
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: config-demo
+  namespace: config
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: config-demo
+  template:
+    metadata:
+      labels:
+        app: config-demo
+    spec:
+      containers:
+        - name: demo
+          image: busybox:1.36
+          command:
+            - sh
+            - -c
+            - |
+              echo "greeting=$APP_GREETING log_level=$LOG_LEVEL api_key_len=${#API_KEY}"
+              sleep 3600
+          envFrom:
+            - configMapRef:
+                name: app-config
+            - secretRef:
+                name: app-secret
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              cpu: 100m
+              memory: 32Mi

@@ -1,0 +1,35 @@
+name: validate
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.18.4
+
+      - name: helm lint
+        run: helm lint charts/whoami
+
+      - name: helm template
+        run: helm template demo charts/whoami > rendered.yaml
+
+      - name: kubeconform
+        run: |
+          curl -fsSL -o kubeconform.tar.gz \
+            https://github.com/yannh/kubeconform/releases/download/v0.7.0/kubeconform-linux-amd64.tar.gz
+          tar xzf kubeconform.tar.gz kubeconform
+          ./kubeconform -strict -ignore-missing-schemas -summary \
+            manifests/app \
+            manifests/network \
+            manifests/rbac \
+            manifests/storage \
+            manifests/config \
+            rendered.yaml
