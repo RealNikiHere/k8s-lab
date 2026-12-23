@@ -52,7 +52,13 @@ echo "secret raw=$raw decoded=$decoded"; [ "$decoded" = "lab-only-secret" ]
 kubectl -n config patch configmap app-config -p '{"data":{"APP_GREETING":"bye"}}'
 kubectl -n config rollout restart deploy/config-demo
 kubectl -n config rollout status deploy/config-demo --timeout=120s
-kubectl -n config logs deploy/config-demo | grep -q 'greeting=bye'
+for i in $(seq 1 20); do
+  if kubectl -n config logs -l app=config-demo --tail=-1 2>/dev/null | grep -q 'greeting=bye'; then
+    break
+  fi
+  sleep 2
+done
+kubectl -n config logs -l app=config-demo --tail=-1 | grep -q 'greeting=bye'
 echo "config ok"
 
 section "5. StatefulSet + PVC"
