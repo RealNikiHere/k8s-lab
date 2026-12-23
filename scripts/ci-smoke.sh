@@ -45,7 +45,8 @@ section "4. ConfigMap + Secret"
 kubectl apply -f manifests/config/namespace.yaml
 kubectl apply -f manifests/config/config.yaml
 kubectl -n config rollout status deploy/config-demo --timeout=120s
-kubectl -n config logs deploy/config-demo | grep -q 'greeting=hello log_level=info api_key_len=15'
+kubectl -n config logs deploy/config-demo > /tmp/config-logs.txt
+grep -q 'greeting=hello log_level=info api_key_len=15' /tmp/config-logs.txt
 raw=$(kubectl -n config get secret app-secret -o jsonpath='{.data.API_KEY}')
 decoded=$(printf '%s' "$raw" | base64 -d)
 echo "secret raw=$raw decoded=$decoded"; [ "$decoded" = "lab-only-secret" ]
@@ -53,12 +54,11 @@ kubectl -n config patch configmap app-config -p '{"data":{"APP_GREETING":"bye"}}
 kubectl -n config rollout restart deploy/config-demo
 kubectl -n config rollout status deploy/config-demo --timeout=120s
 for i in $(seq 1 20); do
-  if kubectl -n config logs -l app=config-demo --tail=-1 2>/dev/null | grep -q 'greeting=bye'; then
-    break
-  fi
+  kubectl -n config logs -l app=config-demo --tail=-1 2>/dev/null > /tmp/config-logs.txt || true
+  if grep -q 'greeting=bye' /tmp/config-logs.txt; then break; fi
   sleep 2
 done
-kubectl -n config logs -l app=config-demo --tail=-1 | grep -q 'greeting=bye'
+grep -q 'greeting=bye' /tmp/config-logs.txt
 echo "config ok"
 
 section "5. StatefulSet + PVC"
@@ -109,11 +109,11 @@ found=""
 for i in $(seq 1 20); do
   found=$(curl -s -G 'http://127.0.0.1:13100/loki/api/v1/query_range' \
     --data-urlencode 'query={namespace="app"}' --data-urlencode 'limit=3' || true)
-  if echo "$found" | grep -q '"streams"'; then break; fi
+  if [[ "$found" == *'"streams"'* ]]; then break; fi
   sleep 3
 done
-echo "$found" | head -c 600; echo
-echo "$found" | grep -q '"streams"'
+echo "${found:0:600}"
+[[ "$found" == *'"streams"'* ]]
 echo "logs from app namespace reached Loki"
 
 section "ALL OK"
