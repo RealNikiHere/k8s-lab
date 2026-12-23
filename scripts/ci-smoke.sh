@@ -5,7 +5,16 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
 section() { printf '\n===== %s =====\n' "$1"; }
-http_app() { curl -s -o /dev/null -w '%{http_code}' -H 'Host: lab.local' http://127.0.0.1:8088/; }
+http_code() {
+  local host=$1 path=${2:-/} code=000
+  for i in $(seq 1 30); do
+    code=$(curl -s -o /dev/null -w '%{http_code}' -H "Host: $host" "http://127.0.0.1:8088$path" || true)
+    [ "$code" = "200" ] && break
+    sleep 2
+  done
+  echo "$code"
+}
+http_app() { http_code lab.local /; }
 
 section "1. app + Ingress"
 kubectl apply -f manifests/app/namespace.yaml
@@ -72,8 +81,7 @@ helm lint charts/whoami
 helm upgrade --install demo charts/whoami -n demo --create-namespace \
   --set hpa.enabled=true --set ingress.host=demo.local --wait --timeout 5m
 kubectl -n demo get hpa,deploy,pods
-code=$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: demo.local' http://127.0.0.1:8088/)
-echo "chart ingress: $code"; [ "$code" = "200" ]
+code=$(http_code demo.local /); echo "chart ingress: $code"; [ "$code" = "200" ]
 helm upgrade demo charts/whoami -n demo --reuse-values --set hpa.enabled=false
 
 section "8. Loki + Promtail + Grafana"
