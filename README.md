@@ -6,7 +6,7 @@
 
 Сервер: Debian 13, 4 ядра, 15.7 ГБ RAM, Docker 29.9.3. Кластер - **k3d**
 (k3s в Docker): не трогает хостовые сервисы, не требует root, сносится одной
-командой. Для интервью разница с k3s на «голом» хосте невелика, а риск для
+командой. Для интервью разница с k3s на "голом" хосте невелика, а риск для
 рабочих сервисов нулевой.
 
 ## Что сделано (проверено 2026-12-08)
@@ -63,7 +63,7 @@ ssh -L 8088:127.0.0.1:8088 niki-server
 ## Дальше (по плану `plan-uchyoby.md`)
 
 1. Helm-чарт для whoami (или для файлового менеджера) с values dev/prod.
-2. `kube-state-metrics` → Prometheus → алерт «под в CrashLoopBackOff»,
+2. `kube-state-metrics` → Prometheus → алерт "под в CrashLoopBackOff",
    проверить, что срабатывает при поломке образа.
 3. RBAC: ServiceAccount + Role на чтение только своего неймспейса,
    проверить `kubectl auth can-i`.
@@ -72,7 +72,7 @@ ssh -L 8088:127.0.0.1:8088 niki-server
 
 ## Helm (2026-12-08)
 
-Чарт `charts/whoami` - первый пункт чек-листа «Kubernetes для middle»
+Чарт `charts/whoami` - первый пункт чек-листа "Kubernetes для middle"
 (`../../other/job-market/spb-2026-12/k8s-middle.md`).
 
 Что умеет: `_helpers.tpl` с общими лейблами, values под окружения, пробы и
